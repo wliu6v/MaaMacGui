@@ -12,6 +12,7 @@ import Foundation
 enum LocalAvd {
     static let name = "maa"
     static let bootTimeout: TimeInterval = 180
+    static let closeAfterRunKey = "CloseLocalAvdAfterRun"
 
     static func manages(address: String, touchMode: MaaTouchMode) -> Bool {
         guard touchMode != .MacPlayTools else { return false }
@@ -38,12 +39,12 @@ enum LocalAvd {
         throw launchError("AVD maa did not finish booting")
     }
 
-    static func shutdown(adbPath: String, serial: String) async {
-        _ = await adb(adbPath, arguments: ["-s", serial, "emu", "kill"])
+    static func shutdown() async throws {
+        try await openHelper(arguments: ["stop"])
     }
 
     private static func launch() async throws {
-        try await launchOnMainActor()
+        try await openHelper(arguments: [])
     }
 
     /// A sandboxed child stays sandboxed, and `/usr/bin/python3` refuses to run there.
@@ -61,10 +62,11 @@ enum LocalAvd {
     }
 
     @MainActor
-    private static func launchOnMainActor() async throws {
+    private static func openHelper(arguments: [String]) async throws {
         let helper = helperURL
         let config = NSWorkspace.OpenConfiguration()
         config.activates = false
+        config.arguments = arguments
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             NSWorkspace.shared.openApplication(at: helper, configuration: config) { _, error in
                 if let error {

@@ -19,6 +19,7 @@ struct MeoAsstMacApp: App {
     private let updaterDelegate = MaaUpdaterDelegate()
 
     init() {
+        UserDefaults.standard.register(defaults: [LocalAvd.closeAfterRunKey: true])
         let viewModel = MAAViewModel()
         let newModel = NewViewModel(parent: viewModel)
         _appViewModel = StateObject(wrappedValue: viewModel)

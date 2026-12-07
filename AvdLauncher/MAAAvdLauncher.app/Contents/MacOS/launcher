@@ -3,6 +3,13 @@ export ANDROID_SDK_ROOT="$HOME/Library/Android/sdk"
 export ANDROID_HOME="$ANDROID_SDK_ROOT"
 export PATH="/usr/bin:/bin:/usr/sbin:/sbin"
 unset APP_SANDBOX_CONTAINER_ID
+
+for arg in "$@"; do
+    if [ "$arg" = "stop" ]; then
+        exec "$ANDROID_SDK_ROOT/platform-tools/adb" -s emulator-5554 emu kill
+    fi
+done
+
 exec /usr/bin/python3 -c 'import os
 emulator = os.environ["HOME"] + "/Library/Android/sdk/emulator/emulator"
 args = [emulator, "-avd", "maa", "-netdelay", "none", "-netspeed", "full", "-no-boot-anim", "-gpu", "auto", "-feature", "-Vulkan"]

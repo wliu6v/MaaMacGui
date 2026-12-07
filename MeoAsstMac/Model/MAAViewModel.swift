@@ -568,14 +568,28 @@ extension MAAViewModel {
         Bundle.main.url(forAuxiliaryExecutable: "adb")!.path
     }
 
+    private var closesLocalAvdAfterRun: Bool {
+        if UserDefaults.standard.object(forKey: LocalAvd.closeAfterRunKey) == nil {
+            return true
+        }
+        return UserDefaults.standard.bool(forKey: LocalAvd.closeAfterRunKey)
+    }
+
     private func closeLocalAvdIfNeeded() {
         guard closeLocalAvdWhenIdle else { return }
         closeLocalAvdWhenIdle = false
-        let adb = adbPath
-        let serial = connectionAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard closesLocalAvdAfterRun else {
+            logInfo("Left AVD maa running")
+            return
+        }
         logInfo("Stopping AVD maa")
         Task {
-            await LocalAvd.shutdown(adbPath: adb, serial: serial)
+            do {
+                try await LocalAvd.shutdown()
+                logInfo("Stopped AVD maa")
+            } catch {
+                logError("Failed to stop AVD maa: \(error.localizedDescription)")
+            }
         }
     }
 }

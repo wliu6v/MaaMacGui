@@ -37,7 +37,7 @@ struct TaskDetail: View {
                     case .reclamation(let config):
                         ReclamationSettingsView(config: taskConfigBinding(config, id: id))
                     case .closedown(_):
-                        EmptyView()
+                        ClosedownSettingsView()
                     }
                 } else {
                     Text("Please select one task to config")
