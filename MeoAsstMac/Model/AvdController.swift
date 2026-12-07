@@ -40,11 +40,45 @@ enum LocalAvd {
     }
 
     static func shutdown() async throws {
-        try await openHelper(arguments: ["stop"])
+        let result = commandDirectory().appending(path: "maa-avd-stop-result")
+        try? FileManager.default.removeItem(at: result)
+        try await request("stop")
+        let deadline = Date().addingTimeInterval(15)
+        while Date() < deadline {
+            if let text = try? String(contentsOf: result, encoding: .utf8), !text.isEmpty {
+                if text.contains("OK") {
+                    return
+                }
+                throw launchError(text.trimmingCharacters(in: .whitespacesAndNewlines))
+            }
+            try await Task.sleep(nanoseconds: 300_000_000)
+        }
+        throw launchError("AVD maa did not exit")
     }
 
     private static func launch() async throws {
+        try await request("start")
+    }
+
+    /// The sandbox strips arguments from `NSWorkspace.openApplication`, so the helper
+    /// reads this file from MAA's container instead.
+    private static func request(_ action: String) async throws {
+        let directory = commandDirectory()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let url = directory.appending(path: "maa-avd-action")
+        try action.write(to: url, atomically: false, encoding: .utf8)
         try await openHelper(arguments: [])
+    }
+
+    private static func commandDirectory() -> URL {
+        let home: String
+        if let dir = getpwuid(getuid())?.pointee.pw_dir {
+            home = String(cString: dir)
+        } else {
+            home = "/Users/\(NSUserName())"
+        }
+        return URL(fileURLWithPath: home)
+            .appending(path: "Library/Application Support/MAA")
     }
 
     /// A sandboxed child stays sandboxed, and `/usr/bin/python3` refuses to run there.
@@ -66,6 +100,7 @@ enum LocalAvd {
         let helper = helperURL
         let config = NSWorkspace.OpenConfiguration()
         config.activates = false
+        config.createsNewApplicationInstance = true
         config.arguments = arguments
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             NSWorkspace.shared.openApplication(at: helper, configuration: config) { _, error in

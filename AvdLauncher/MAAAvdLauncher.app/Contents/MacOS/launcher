@@ -4,11 +4,18 @@ export ANDROID_HOME="$ANDROID_SDK_ROOT"
 export PATH="/usr/bin:/bin:/usr/sbin:/sbin"
 unset APP_SANDBOX_CONTAINER_ID
 
-for arg in "$@"; do
-    if [ "$arg" = "stop" ]; then
-        exec "$ANDROID_SDK_ROOT/platform-tools/adb" -s emulator-5554 emu kill
-    fi
-done
+# Launch Services drops arguments when a sandboxed app opens this helper.
+# The action file is written into MAA's container before this process starts.
+action_dir="$HOME/Library/Application Support/MAA"
+action_file="$action_dir/maa-avd-action"
+action=$(cat "$action_file" 2>/dev/null || true)
+echo "$(date '+%Y-%m-%d %H:%M:%S') HOME=$HOME file=$action_file action=[$action]" >> /tmp/maa-helper-trace.log
+rm -f "$action_file"
+if [ "$action" = "stop" ]; then
+    result_file="$action_dir/maa-avd-stop-result"
+    "$ANDROID_SDK_ROOT/platform-tools/adb" -s emulator-5554 emu kill > "$result_file" 2>&1
+    exit $?
+fi
 
 exec /usr/bin/python3 -c 'import os
 emulator = os.environ["HOME"] + "/Library/Android/sdk/emulator/emulator"
