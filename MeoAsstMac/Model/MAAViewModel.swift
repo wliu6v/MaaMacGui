@@ -140,6 +140,9 @@ import SwiftUI
     private var otaRefreshing = false
     private var stageRefreshTask: Task<Void, Never>?
 
+    /// 本次连接用的是本机 AVD。任务结束后把它关掉。
+    private var closeLocalAvdWhenIdle = false
+
     // MARK: - System Settings
 
     @AppStorage("MAAPreventSystemSleeping") var preventSystemSleeping = false {
@@ -232,6 +235,23 @@ extension MAAViewModel {
 
         guard requireConnect else { return }
 
+        if LocalAvd.manages(address: connectionAddress, touchMode: touchMode) {
+            let serial = connectionAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+            closeLocalAvdWhenIdle = true
+            do {
+                let started = try await LocalAvd.ensureRunning(adbPath: adbPath, serial: serial)
+                if started {
+                    logInfo("Started AVD maa")
+                } else {
+                    logInfo("AVD maa is already running")
+                }
+            } catch {
+                logError("Failed to start AVD maa")
+                closeLocalAvdIfNeeded()
+                throw error
+            }
+        }
+
         logTrace("ConnectingToEmulator")
         if touchMode == .MacPlayTools {
             logTrace("如果长时间连接不上或出错，请尝试下载使用“文件” > “PlayCover链接…”中的最新版本")
@@ -255,7 +275,12 @@ extension MAAViewModel {
             connectionProfile = "CompatMac"
         }
 
-        try await handle?.connect(adbPath: adbPath, address: connectionAddress, profile: connectionProfile)
+        do {
+            try await handle?.connect(adbPath: adbPath, address: connectionAddress, profile: connectionProfile)
+        } catch {
+            closeLocalAvdIfNeeded()
+            throw error
+        }
         logTrace("Running")
     }
 
@@ -265,10 +290,12 @@ extension MAAViewModel {
 
         try await handle?.stop()
         status = .idle
+        closeLocalAvdIfNeeded()
     }
 
     func resetStatus() {
         status = .idle
+        closeLocalAvdIfNeeded()
         medicineUsedTimes = 0
         expiringMedicineUsedTimes = 0
 
@@ -539,6 +566,17 @@ extension MAAViewModel {
 
     private var adbPath: String {
         Bundle.main.url(forAuxiliaryExecutable: "adb")!.path
+    }
+
+    private func closeLocalAvdIfNeeded() {
+        guard closeLocalAvdWhenIdle else { return }
+        closeLocalAvdWhenIdle = false
+        let adb = adbPath
+        let serial = connectionAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+        logInfo("Stopping AVD maa")
+        Task {
+            await LocalAvd.shutdown(adbPath: adb, serial: serial)
+        }
     }
 }
 
