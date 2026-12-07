@@ -5,6 +5,7 @@
 //  Created for the local AVD named maa.
 //
 
+import AppKit
 import Foundation
 
 /// Starts and stops the Android emulator AVD `maa` at `emulator-5554`.
@@ -34,61 +35,49 @@ enum LocalAvd {
             }
             try await Task.sleep(nanoseconds: 2_000_000_000)
         }
-        throw MAAError.gameStartFailed
+        throw launchError("AVD maa did not finish booting")
     }
 
     static func shutdown(adbPath: String, serial: String) async {
         _ = await adb(adbPath, arguments: ["-s", serial, "emu", "kill"])
     }
 
-    private static var executableURL: URL? {
-        let url = FileManager.default.homeDirectoryForCurrentUser
-            .appending(path: "Library/Android/sdk/emulator/emulator")
-        return FileManager.default.isExecutableFile(atPath: url.path) ? url : nil
+    private static func launch() async throws {
+        try await launchOnMainActor()
     }
 
-    private static func launch() async throws {
-        try await MainActor.run {
-            try launchOnMainActor()
+    /// A sandboxed child stays sandboxed, and `/usr/bin/python3` refuses to run there.
+    /// The helper is a separate app installed in `~/Applications`, so Launch Services
+    /// starts it outside the sandbox. The sandboxed app cannot create that bundle itself.
+    private static var helperURL: URL {
+        // homeDirectoryForCurrentUser is the sandbox container, not the real home.
+        let home: String
+        if let dir = getpwuid(getuid())?.pointee.pw_dir {
+            home = String(cString: dir)
+        } else {
+            home = "/Users/\(NSUserName())"
         }
+        return URL(fileURLWithPath: home).appending(path: "Applications/MAAAvdLauncher.app")
     }
 
     @MainActor
-    private static func launchOnMainActor() throws {
-        guard let executableURL else {
-            throw MAAError.gameStartFailed
-        }
-        let script = """
-        import os
-        emulator = \(pythonLiteral(executableURL.path))
-        args = [emulator, "-avd", "\(name)", "-netdelay", "none", "-netspeed", "full", "-no-boot-anim", "-gpu", "auto", "-feature", "-Vulkan"]
-        if os.fork() > 0:
-            raise SystemExit(0)
-        os.setsid()
-        if os.fork() > 0:
-            os._exit(0)
-        fd = os.open("/tmp/maa-avd.log", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
-        os.dup2(fd, 1)
-        os.dup2(fd, 2)
-        devnull = os.open("/dev/null", os.O_RDONLY)
-        os.dup2(devnull, 0)
-        os.execv(emulator, args)
-        """
-        let scriptURL = FileManager.default.temporaryDirectory.appending(path: "maa-avd-launch.py")
-        try script.write(to: scriptURL, atomically: true, encoding: .utf8)
-        let source = "do shell script \"/usr/bin/python3 \(shellQuote(scriptURL.path))\""
-        var error: NSDictionary?
-        let result = NSAppleScript(source: source)?.executeAndReturnError(&error)
-        if result == nil || error != nil {
-            throw MAAError.gameStartFailed
+    private static func launchOnMainActor() async throws {
+        let helper = helperURL
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = false
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            NSWorkspace.shared.openApplication(at: helper, configuration: config) { _, error in
+                if let error {
+                    continuation.resume(throwing: launchError("\(helper.path): \(error.localizedDescription)"))
+                } else {
+                    continuation.resume()
+                }
+            }
         }
     }
 
-    private static func pythonLiteral(_ value: String) -> String {
-        let escaped = value
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
-        return "\"\(escaped)\""
+    private static func launchError(_ message: String) -> NSError {
+        NSError(domain: "LocalAvd", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
     }
 
     private static func isBooted(adbPath: String, serial: String) async -> Bool {
@@ -115,7 +104,4 @@ enum LocalAvd {
         }.value
     }
 
-    private static func shellQuote(_ value: String) -> String {
-        "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
-    }
 }

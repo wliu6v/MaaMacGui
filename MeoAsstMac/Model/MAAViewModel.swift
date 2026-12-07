@@ -246,8 +246,8 @@ extension MAAViewModel {
                     logInfo("AVD maa is already running")
                 }
             } catch {
-                logError("Failed to start AVD maa")
-                closeLocalAvdIfNeeded()
+                closeLocalAvdWhenIdle = false
+                logError("Failed to start AVD maa: \(error.localizedDescription)")
                 throw error
             }
         }
