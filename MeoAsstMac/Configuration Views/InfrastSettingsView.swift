@@ -20,6 +20,11 @@ struct InfrastSettingsView: View {
                     Text("队列轮换").tag(InfrastConfiguration.Mode.rotation)
                     Text("自定义基建配置").tag(InfrastConfiguration.Mode.custom)
                 }
+                if config.mode == .rotation {
+                    Text("队列轮换不会安排回收站，回收站换班请用常规模式。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 if config.mode == .custom {
                     customPlanView
                 } else {

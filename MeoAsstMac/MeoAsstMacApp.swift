@@ -13,6 +13,7 @@ struct MeoAsstMacApp: App {
     @NSApplicationDelegateAdaptor private var appDelegate: AppDelegate
     @StateObject private var appViewModel: MAAViewModel
     @State private var newViewModel: NewViewModel
+    @AppStorage("AppUpdateTiming") private var appUpdateTiming = MAAUpdateTiming.beforeEachRun
 
     private let updaterController: SPUStandardUpdaterController
     private let updaterDelegate = MaaUpdaterDelegate()
@@ -40,6 +41,15 @@ struct MeoAsstMacApp: App {
                 .environment(newViewModel)
                 .onAppear {
                     TaskTimerManager.shared.connectToModel(viewModel: appViewModel)
+                    applyAppUpdateSchedule()
+                }
+                .onChange(of: appUpdateTiming) { _, _ in
+                    applyAppUpdateSchedule()
+                }
+                .onReceive(NotificationCenter.default.publisher(for: .MAAShouldCheckAppUpdate)) { _ in
+                    let updater = updaterController.updater
+                    guard updater.canCheckForUpdates else { return }
+                    updater.checkForUpdatesInBackground()
                 }
         }
         .commands {
@@ -76,7 +86,16 @@ struct MeoAsstMacApp: App {
                     }
             }
             .environmentObject(appViewModel)
-            .frame(maxWidth: 360, minHeight: 240)
+            .frame(maxWidth: 420, minHeight: 420)
+        }
+    }
+
+    private func applyAppUpdateSchedule() {
+        switch appUpdateTiming {
+        case .launchOnly:
+            updaterController.updater.updateCheckInterval = 60 * 60 * 24 * 365
+        case .beforeEachRun:
+            updaterController.updater.updateCheckInterval = 12 * 60 * 60
         }
     }
 }

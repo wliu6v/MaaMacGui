@@ -250,6 +250,23 @@ typealias MAAInstanceOptions = [MAAInstanceOptionKey: String]
 
 extension Notification.Name {
     static let MAAPreventSystemSleepingChanged = Notification.Name("MAAPreventSystemSleepingChanged")
+    static let MAAShouldCheckAppUpdate = Notification.Name("MAAShouldCheckAppUpdate")
+}
+
+enum MAAUpdateTiming: String, CaseIterable, Identifiable {
+    case launchOnly
+    case beforeEachRun
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .launchOnly:
+            String(localized: "仅在启动时")
+        case .beforeEachRun:
+            String(localized: "每次任务开始前")
+        }
+    }
 }
 
 extension AsstBool {
@@ -284,6 +301,8 @@ extension MAAResourceVersion {
 
 struct MAAStageActivity: Decodable, Hashable {
     let miniGame: [MiniGame]
+    let sideStoryStage: [String: SideStory]?
+    let resourceCollection: ResourceCollection?
 
     struct MiniGame: Decodable, Hashable {
         let Display: String?
@@ -292,34 +311,80 @@ struct MAAStageActivity: Decodable, Hashable {
         let Tip: String?
         let TipKey: String?
         let MinimumRequired: String?
-        private let UtcStartTime: String?
-        private let UtcExpireTime: String?
-        private let TimeZone: Double?
+        let UtcStartTime: String?
+        let UtcExpireTime: String?
+        let TimeZone: Double?
+    }
+
+    struct SideStory: Decodable, Hashable {
+        let Activity: ActivityPeriod?
+        let Stages: [Stage]?
+    }
+
+    struct Stage: Decodable, Hashable {
+        let Display: String?
+        let Value: String?
+        let Drop: String?
+    }
+
+    struct ActivityPeriod: Decodable, Hashable {
+        let Tip: String?
+        let StageName: String?
+        let UtcStartTime: String?
+        let UtcExpireTime: String?
+        let TimeZone: Double?
+    }
+
+    struct ResourceCollection: Decodable, Hashable {
+        let Tip: String?
+        let UtcStartTime: String?
+        let UtcExpireTime: String?
+        let TimeZone: Double?
+        let IsResourceCollection: Bool?
+    }
+}
+
+enum StageActivityClock {
+    static func date(from time: String?, hoursFromGMT: Double?, fallback: Date) -> Date {
+        guard let time, let hoursFromGMT, let timeZone = TimeZone(secondsFromGMT: Int(hoursFromGMT * 3600)) else {
+            return fallback
+        }
+        let strategy = Date.ParseStrategy(
+            format:
+                "\(year: .defaultDigits)/\(month: .twoDigits)/\(day: .twoDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\(second: .twoDigits)",
+            timeZone: timeZone)
+        return (try? strategy.parse(time)) ?? fallback
     }
 }
 
 extension MAAStageActivity.MiniGame {
     var startTime: Date {
-        if let value = UtcStartTime, let date = try? dateParser?.parse(value) {
-            return date
-        } else {
-            return .distantPast
-        }
+        StageActivityClock.date(from: UtcStartTime, hoursFromGMT: TimeZone, fallback: .distantPast)
     }
 
     var expireTime: Date {
-        if let value = UtcExpireTime, let date = try? dateParser?.parse(value) {
-            return date
-        } else {
-            return .distantFuture
-        }
+        StageActivityClock.date(from: UtcExpireTime, hoursFromGMT: TimeZone, fallback: .distantFuture)
+    }
+}
+
+extension MAAStageActivity.ActivityPeriod {
+    func contains(_ date: Date) -> Bool {
+        guard UtcStartTime != nil, UtcExpireTime != nil else { return false }
+        let start = StageActivityClock.date(from: UtcStartTime, hoursFromGMT: TimeZone, fallback: .distantFuture)
+        let end = StageActivityClock.date(from: UtcExpireTime, hoursFromGMT: TimeZone, fallback: .distantPast)
+        return date >= start && date <= end
     }
 
-    private var dateParser: Date.ParseStrategy? {
-        guard let TimeZone else { return nil }
-        return .init(
-            format:
-                "\(year: .defaultDigits)/\(month: .twoDigits)/\(day: .twoDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\(second: .twoDigits)",
-            timeZone: .init(secondsFromGMT: Int(TimeZone * 3600))!)
+    var openedAt: Date {
+        StageActivityClock.date(from: UtcStartTime, hoursFromGMT: TimeZone, fallback: .distantPast)
+    }
+}
+
+extension MAAStageActivity.ResourceCollection {
+    func isOpen(at date: Date) -> Bool {
+        guard IsResourceCollection == true, UtcStartTime != nil, UtcExpireTime != nil else { return false }
+        let start = StageActivityClock.date(from: UtcStartTime, hoursFromGMT: TimeZone, fallback: .distantFuture)
+        let end = StageActivityClock.date(from: UtcExpireTime, hoursFromGMT: TimeZone, fallback: .distantPast)
+        return date >= start && date <= end
     }
 }

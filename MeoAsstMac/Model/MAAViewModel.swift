@@ -81,7 +81,13 @@ import SwiftUI
     @Published private var stageActivities = [String: MAAStageActivity]()
 
     var stageActivity: MAAStageActivity? {
-        stageActivities[clientChannel.rawValue]
+        if let activity = stageActivities[clientChannel.rawValue] {
+            return activity
+        }
+        if clientChannel == .Bilibili {
+            return stageActivities[MAAClientChannel.Official.rawValue]
+        }
+        return nil
     }
 
     // MARK: - Recognition
@@ -122,7 +128,17 @@ import SwiftUI
 
     @AppStorage("ResourceUpdateChannel") var resourceChannel = MAAResourceChannel.github
 
+    @AppStorage("AppUpdateTiming") var appUpdateTiming = MAAUpdateTiming.beforeEachRun
+
+    @AppStorage("ResourceUpdateTiming") var resourceUpdateTiming = MAAUpdateTiming.beforeEachRun
+
     @Published var showResourceUpdate = false
+
+    private static let stageDataRefreshInterval: TimeInterval = 12 * 60 * 60
+
+    private var lastStageRefresh = Date.distantPast
+    private var otaRefreshing = false
+    private var stageRefreshTask: Task<Void, Never>?
 
     // MARK: - System Settings
 
@@ -160,13 +176,16 @@ import SwiftUI
             }
         }
 
+        migrateRecycleFacilityIfNeeded()
         $tasks.sink(receiveValue: writeBack).store(in: &cancellables)
         $status.sink(receiveValue: switchAwakeGuard).store(in: &cancellables)
 
         initScheduledDailyTaskTimer()
+        startStageRefreshLoop()
     }
 
     deinit {
+        stageRefreshTask?.cancel()
         messageTask?.cancel()
         Self.releaseAssertion(awakeAssertionID)
         Self.releaseAssertion(wakeupAssertionID)
@@ -361,32 +380,127 @@ extension MAAViewModel {
             try? FileManager.default.removeItem(at: url)
         }
 
-        do {
-            try await fetchOTAResource(channel: channel)
-            let cachedBaseURL = documentsDirectory.appendingPathComponent("cache")
-            try await loadResource(url: cachedBaseURL, channel: channel)
-        } catch {
-            logError("关卡数据获取失败: \(error.localizedDescription)")
-        }
+        await refreshOTAResources()
 
         #if DEBUG
         guard false else { return }
         #endif
 
         Task {
-            do {
-                let version = try await self.resourceChannel.latestVersion()
-                if version > currentResourceVersion.last_updated {
-                    logInfo("发现新资源版本：\(version)")
-                    if autoResourceUpdate {
-                        showResourceUpdate = true
-                    }
-                } else {
-                    logInfo("资源已是最新版本")
-                }
-            } catch {
-                logError("无法检查资源更新: \(error.localizedDescription)")
+            await checkResourcePackage(presentAndWait: false)
+        }
+    }
+
+    /// 拉取关卡活动 JSON 和 tasks.json，并载入缓存。应用保持打开时至少每 12 小时一次。
+    private func refreshOTAResources() async {
+        if otaRefreshing {
+            while otaRefreshing {
+                try? await Task.sleep(nanoseconds: 200_000_000)
             }
+            return
+        }
+        otaRefreshing = true
+        defer { otaRefreshing = false }
+
+        do {
+            try await fetchOTAResource(channel: clientChannel)
+            let documentsDirectory = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
+            let cachedBaseURL = documentsDirectory.appendingPathComponent("cache")
+            try await loadResource(url: cachedBaseURL, channel: clientChannel)
+            lastStageRefresh = .now
+            logInfo("关卡数据已更新")
+        } catch {
+            logError("关卡数据获取失败: \(error.localizedDescription)")
+        }
+    }
+
+    private func checkResourcePackage(presentAndWait: Bool) async {
+        do {
+            let (_, current) = try resourceChannel.version()
+            let version = try await resourceChannel.latestVersion()
+            guard version > current.last_updated else {
+                logInfo("资源已是最新版本")
+                return
+            }
+            logInfo("发现新资源版本：\(version)")
+            guard autoResourceUpdate else { return }
+            showResourceUpdate = true
+            guard presentAndWait else { return }
+            while showResourceUpdate {
+                try? await Task.sleep(nanoseconds: 250_000_000)
+            }
+        } catch {
+            logError("无法检查资源更新: \(error.localizedDescription)")
+        }
+    }
+
+    /// 旧的基建配置没有回收站。补进已启用列表并写回，只做一次。
+    private func migrateRecycleFacilityIfNeeded() {
+        let key = "MAAInfrastRecycleMigrated"
+        guard !UserDefaults.standard.bool(forKey: key) else { return }
+
+        var changed = false
+        for index in tasks.indices {
+            guard case .infrast(var config) = tasks[index].task else { continue }
+            guard !config.facility.contains(.Recycle) else { continue }
+            if let dorm = config.facility.firstIndex(of: .Dorm) {
+                config.facility.insert(.Recycle, at: dorm)
+            } else {
+                config.facility.append(.Recycle)
+            }
+            tasks[index] = DailyTask(id: tasks[index].id, task: .infrast(config), enabled: tasks[index].enabled)
+            changed = true
+        }
+
+        if changed {
+            guard let data = try? PropertyListEncoder().encode(tasks) else { return }
+            do {
+                try data.write(to: tasksURL)
+            } catch {
+                return
+            }
+        }
+        UserDefaults.standard.set(true, forKey: key)
+    }
+
+    private func startStageRefreshLoop() {
+        stageRefreshTask = Task { [weak self] in
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(nanoseconds: UInt64(Self.stageDataRefreshInterval * 1_000_000_000))
+                } catch {
+                    break
+                }
+                await self?.refreshStageDataWhileOpen()
+            }
+        }
+    }
+
+    private func refreshStageDataWhileOpen() async {
+        guard status == .idle else {
+            logInfo("任务进行中，延后关卡数据更新")
+            return
+        }
+        await refreshOTAResources()
+        if appUpdateTiming == .beforeEachRun {
+            NotificationCenter.default.post(name: .MAAShouldCheckAppUpdate, object: nil)
+        }
+        if resourceUpdateTiming == .beforeEachRun {
+            await checkResourcePackage(presentAndWait: false)
+        }
+    }
+
+    private func prepareUpdatesBeforeRun() async {
+        let stale = Date().timeIntervalSince(lastStageRefresh) >= Self.stageDataRefreshInterval
+        if resourceUpdateTiming == .beforeEachRun || stale {
+            logInfo("正在更新关卡数据")
+            await refreshOTAResources()
+        }
+        if appUpdateTiming == .beforeEachRun {
+            NotificationCenter.default.post(name: .MAAShouldCheckAppUpdate, object: nil)
+        }
+        if resourceUpdateTiming == .beforeEachRun {
+            await checkResourcePackage(presentAndWait: true)
         }
     }
 
@@ -444,6 +558,8 @@ extension MAAViewModel {
     private func startTasks() async throws {
         status = .pending
         defer { handleEarlyReturn(backTo: .idle) }
+
+        await prepareUpdatesBeforeRun()
 
         var firstStart = true
         for (index, task) in tasks.enumerated() {

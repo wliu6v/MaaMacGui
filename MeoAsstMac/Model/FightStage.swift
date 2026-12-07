@@ -7,6 +7,13 @@
 
 import Foundation
 
+struct FightStageChoice: Identifiable, Hashable {
+    let value: String
+    let label: String
+
+    var id: String { value }
+}
+
 struct FightStage: Identifiable {
     let code: String
     var id: String { code }
@@ -40,8 +47,29 @@ extension FightStage {
 }
 
 extension FightStage {
-    static func tips(for date: Date, stageActivity: StageActivityContext) -> [(code: String, drop: String)] {
-        supplies.filter { $0.isOpen(at: date, stageActivity: stageActivity) }
+    static let permanentChoices: [FightStageChoice] = [
+        .init(value: "", label: String(localized: "当前/上次")),
+        .init(value: "1-7", label: "1-7"),
+        .init(value: "CE-6", label: "CE-6"),
+        .init(value: "AP-5", label: "AP-5"),
+        .init(value: "CA-5", label: "CA-5"),
+        .init(value: "LS-6", label: "LS-6"),
+        .init(value: "Annihilation", label: String(localized: "剿灭模式")),
+    ]
+
+    static func choices(activity: MAAStageActivity?, dropNames: [String: String], now: Date = .now) -> [FightStageChoice] {
+        let stories = activity?.sideStoryChoices(at: now, dropNames: dropNames) ?? []
+        let storyValues = Set(stories.map(\.value))
+        let permanent = permanentChoices.filter { $0.value.isEmpty || !storyValues.contains($0.value) }
+        return [permanent[0]] + stories + Array(permanent.dropFirst())
+    }
+
+    static func tips(
+        for date: Date, stageActivity: StageActivityContext, dropNames: [String: String] = [:]
+    ) -> [(code: String, drop: String)] {
+        let stories = stageActivity.activities?.openSideStoryRows(at: date, dropNames: dropNames) ?? []
+        return stories
+            + supplies.filter { $0.isOpen(at: date, stageActivity: stageActivity) }
             .map { ($0.code, $0.drop) }
             + metaChips.filter { $0.isOpen(at: date, stageActivity: stageActivity) }
             .map { ($0.code, String(localized: $0.drop)) }

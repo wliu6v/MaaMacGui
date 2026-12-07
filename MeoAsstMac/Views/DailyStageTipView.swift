@@ -9,9 +9,11 @@ import SwiftUI
 
 /// 内嵌于刷理智设置页底部的今日开放关卡展示。
 struct DailyStageTipView: View {
+    @EnvironmentObject private var viewModel: MAAViewModel
     @AppStorage("MAAClientChannel") private var clientChannel = MAAClientChannel.Official
 
     @Environment(\.defaultMinListRowHeight) private var rowHeight
+    @State private var dropNames: [String: String] = [:]
 
     var body: some View {
         LabeledContent {
@@ -34,6 +36,11 @@ struct DailyStageTipView: View {
                 d[.top]
             }
         }
+        .onAppear {
+            try? FightConfiguration.initDropItems("zh-cn")
+            dropNames = Dictionary(
+                FightConfiguration.dropItems.map { ($0.id, $0.item.name) }, uniquingKeysWith: { first, _ in first })
+        }
     }
 
     var content: some View {
@@ -46,7 +53,10 @@ struct DailyStageTipView: View {
     }
 
     private var openStages: [(code: String, drop: String)] {
-        FightStage.tips(for: .now, stageActivity: .init(channel: clientChannel, activities: nil))
+        FightStage.tips(
+            for: .now,
+            stageActivity: .init(channel: clientChannel, activities: viewModel.stageActivity),
+            dropNames: dropNames)
     }
 
     private var weekdayName: String {
@@ -59,5 +69,6 @@ struct DailyStageTipView_Previews: PreviewProvider {
         Form {
             DailyStageTipView()
         }
+        .environmentObject(MAAViewModel())
     }
 }

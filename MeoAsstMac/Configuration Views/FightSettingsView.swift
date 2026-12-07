@@ -10,6 +10,8 @@ import SwiftUI
 struct FightSettingsView: View {
     @Binding var config: FightConfiguration
 
+    @EnvironmentObject private var viewModel: MAAViewModel
+
     @State private var useCustomStage = false
     @State private var dropItemList: [(name: String, id: String)] = []
 
@@ -21,13 +23,9 @@ struct FightSettingsView: View {
                         TextField("关卡名", text: $config.stage)
                     } else {
                         Picker("关卡选择", selection: $config.stage) {
-                            Text("当前/上次").tag("")
-                            Text("1-7").tag("1-7")
-                            Text("CE-6").tag("CE-6")
-                            Text("AP-5").tag("AP-5")
-                            Text("CA-5").tag("CA-5")
-                            Text("LS-6").tag("LS-6")
-                            Text("剿灭模式").tag("Annihilation")
+                            ForEach(stageChoices) { choice in
+                                Text(choice.label).tag(choice.value)
+                            }
                         }
                     }
                     Toggle("手动输入关卡名", isOn: isUsingCustomStage)
@@ -210,12 +208,17 @@ struct FightSettingsView: View {
         }
     }
 
-    private var stageNotListed: Bool { !listedStages.contains(config.stage) }
-    private let listedStages = ["", "1-7", "CE-6", "AP-5", "CA-5", "LS-6", "Annihilation"]
+    private var stageChoices: [FightStageChoice] {
+        let names = Dictionary(dropItemList.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        return FightStage.choices(activity: viewModel.stageActivity, dropNames: names)
+    }
+
+    private var stageNotListed: Bool { !stageChoices.contains { $0.value == config.stage } }
 }
 
 struct FightSettingsView_Previews: PreviewProvider {
     static var previews: some View {
         FightSettingsView(config: .constant(.init()))
+            .environmentObject(MAAViewModel())
     }
 }
