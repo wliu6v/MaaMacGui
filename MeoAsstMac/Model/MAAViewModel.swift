@@ -278,7 +278,7 @@ extension MAAViewModel {
         do {
             try await handle?.connect(adbPath: adbPath, address: connectionAddress, profile: connectionProfile)
         } catch {
-            closeLocalAvdIfNeeded()
+            closeLocalAvdWhenIdle = false
             throw error
         }
         logTrace("Running")
@@ -290,12 +290,10 @@ extension MAAViewModel {
 
         try await handle?.stop()
         status = .idle
-        closeLocalAvdIfNeeded()
     }
 
     func resetStatus() {
         status = .idle
-        closeLocalAvdIfNeeded()
         medicineUsedTimes = 0
         expiringMedicineUsedTimes = 0
 
@@ -573,6 +571,14 @@ extension MAAViewModel {
             return true
         }
         return UserDefaults.standard.bool(forKey: LocalAvd.closeAfterRunKey)
+    }
+
+    func finishLocalAvdAfterRun(closedown: Bool) {
+        if closedown {
+            closeLocalAvdIfNeeded()
+        } else {
+            closeLocalAvdWhenIdle = false
+        }
     }
 
     private func closeLocalAvdIfNeeded() {

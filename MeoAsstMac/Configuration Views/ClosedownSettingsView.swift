@@ -18,7 +18,7 @@ struct ClosedownSettingsView: View {
 
             Toggle("任务结束后关闭模拟器", isOn: $closeLocalAvdAfterRun)
 
-            Text("只关闭本机的 AVD maa。游戏本身仍由这个任务关闭。")
+            Text("只在这个任务跑完后关闭本机的 AVD maa。手动停止不会关游戏，也不会关模拟器。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

@@ -283,10 +283,18 @@ extension MAAViewModel {
             // TODO: (Dialog) Present the credit-store easter-egg dialog when applicable.
             // TODO: (ViewState) Apply the easter-egg language after confirmation.
             // TODO: (Achievement) Mirror WPF all-tasks-completed achievement progress.
+            let ids: [Int32]? = try? message.details["finished_tasks"]
+            let finishedClosedown = ids?.contains { id in
+                if case .closedown = dailyTask(coreID: id) {
+                    return true
+                }
+                return false
+            } ?? false
             defer {
+                finishLocalAvdAfterRun(closedown: finishedClosedown)
                 resetStatus()
             }
-            guard let ids: [Int32] = try? message.details["finished_tasks"] else {
+            guard let ids else {
                 return
             }
             for id in ids {
